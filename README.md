@@ -63,7 +63,18 @@ The iPhone app can import a private key from Files (including On My iPhone → S
 - The phone must have been unlocked once since boot before the extension can read the Keychain (`AfterFirstUnlock`).
 - Local network servers need the Local Network permission, on the app and on the extension.
 - There is no in-app file browser and no Secure Enclave identity. A hardware key that needs Face ID on every signature cannot be used by the extension, which has no UI. Ed25519 and RSA keys in the Keychain are what Files can use.
-- The iOS Simulator's File Provider support is incomplete. Trust a device for the Files checks.
+- The iOS Simulator's File Provider support is incomplete. Trust a device for the Files checks. Local Network privacy is not simulated.
+
+### If Files says "Content Unavailable"
+
+The location row in Files only means the domain was registered. A green dot in Saddle means the extension reported a live SSH session. Until then the row stays on "Waiting for Files to connect…".
+
+1. In Saddle, open Settings → Advanced. Container should say "Shared with the extension". Keychain should start with `shared`. If the container is private, the App Group `group.dev.fddl.saddle.shared` is missing from the provisioning profile for the app or the extension.
+2. Connect while Saddle is in the foreground. The first attempt to a LAN address such as `10.0.0.250` is denied while iOS shows the Local Network prompt, and a File Provider extension cannot show that prompt. Allow Saddle under Settings → Privacy & Security → Local Network, then connect again.
+3. Open the location in Files, then return to Saddle → Recent Activity. A line beginning with "File provider started" records whether the extension saw the profile, the shared container, and the Keychain group. A failed connect also includes the error domain and code (`NSPOSIXErrorDomain 65` is the local-network denial).
+4. Pull to refresh in Files after allowing Local Network. The extension retries a local-network denial once, then reports the error on the connection row.
+
+Show in Files opens the Files app on that folder via the `shareddocuments://` URL for the location `getUserVisibleURL` returns. Opening the `file://` URL does not switch to Files.
 
 ## Settings & Preferences
 

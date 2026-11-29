@@ -205,7 +205,7 @@ private struct ConnectionRow: View {
     private func subtitle(for state: ConnectionState) -> String {
         switch state {
         case .error(let message): message
-        case .connecting: "Connecting…"
+        case .connecting: model.statuses[profile.id]?.message ?? "Connecting…"
         case .syncing: "Syncing…"
         default: "\(profile.username)@\(profile.host)"
         }

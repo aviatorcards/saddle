@@ -8,10 +8,10 @@ import Security
 /// `group.dev.fddl.saddle.shared`. Both end in `saddle.shared`, which is how a
 /// signed process finds its own group without hard-coding the team id.
 ///
-/// The keychain access group is separate. On the Mac it is the same string as
-/// the App Group. On iOS it is the team-prefixed form
-/// (`TEAMID.group.dev.fddl.saddle.shared`), which the keychain entitlement
-/// expands to.
+/// The keychain access group is separate. On the Mac it is read from the
+/// keychain entitlement and matches the App Group (`TEAMID.saddle.shared`).
+/// On iOS, `SecTaskCopyValueForEntitlement` is unavailable, so the access group
+/// is chosen in `SecretStore` from the app-group id and the provisioning profile.
 nonisolated enum AppGroup {
     /// iOS App Group registered for the iPhone app and its File Provider extension.
     static let iOSApplicationGroup = "group.dev.fddl.saddle.shared"
@@ -58,16 +58,22 @@ nonisolated enum AppGroup {
     /// Root directory for all shared state. Falls back to the process's own Application
     /// Support folder when the App Group isn't usable (builds signed without a team), in
     /// which case the app and extension can't share state.
-    static let containerURL: URL = {
+    private static let resolvedContainer: (url: URL, isShared: Bool) = {
         let fileManager = FileManager.default
         let fallback = URL.applicationSupportDirectory.appending(path: "Saddle", directoryHint: .isDirectory)
         if let group = fileManager.containerURL(forSecurityApplicationGroupIdentifier: identifier), canWrite(in: group) {
             adoptFallbackState(from: fallback, into: group)
-            return group
+            return (group, true)
         }
         try? fileManager.createDirectory(at: fallback, withIntermediateDirectories: true)
-        return fallback
+        return (fallback, false)
     }()
+
+    static let containerURL: URL = resolvedContainer.url
+
+    /// False when this process is using its private Application Support folder.
+    /// The File Provider extension cannot see profiles, host keys, or the activity log then.
+    static let isSharedContainer: Bool = resolvedContainer.isShared
 
     /// Tries a real write. `isWritableFile` uses access(2), which reports a sandboxed
     /// app's group container as read-only even though writes to it succeed.
