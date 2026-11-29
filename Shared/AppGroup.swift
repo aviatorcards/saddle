@@ -23,6 +23,7 @@ nonisolated enum AppGroup {
     }
 
     static let identifier: String = {
+        #if os(macOS)
         if let task = SecTaskCreateFromSelf(nil),
            let value = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil),
            let groups = value as? [String],
@@ -30,18 +31,27 @@ nonisolated enum AppGroup {
             return group
         }
         return "saddle.shared"
+        #else
+        return iOSApplicationGroup
+        #endif
     }()
 
     /// Access group for secrets shared with the extension. Falls back to
     /// `identifier` when this process has no keychain-sharing entitlement, which
     /// is the Mac behavior for an unsigned build.
+    ///
+    /// On iOS, `SecTaskCopyValueForEntitlement` is unavailable, and the App Group
+    /// identifier itself (`group.dev.fddl.saddle.shared`) is already a valid
+    /// shared Keychain access group for both the app and its extension.
     static let keychainAccessGroup: String = {
+        #if os(macOS)
         if let task = SecTaskCreateFromSelf(nil),
            let value = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil),
            let groups = value as? [String],
            let group = groups.first(where: isSaddleGroup) {
             return group
         }
+        #endif
         return identifier
     }()
 

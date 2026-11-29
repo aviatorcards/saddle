@@ -138,12 +138,7 @@ final class IOSAppModel {
 
     func disconnect(_ profile: ConnectionProfile) async {
         do {
-            if let preserved = try await NSFileProviderManager.remove(domain(for: profile), mode: .preserveDirtyUserData) {
-                showNotice(
-                    title: "Unsynced changes were preserved",
-                    message: "Files from \(profile.displayName) that hadn't finished uploading were kept.",
-                    openURL: preserved)
-            }
+            try await NSFileProviderManager.remove(domain(for: profile))
             mountedIDs.remove(profile.id)
             statuses[profile.id] = nil
             localErrors[profile.id] = nil
