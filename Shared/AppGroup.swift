@@ -1,20 +1,48 @@
 import Foundation
 import Security
 
-/// Locates the App Group shared by the menu bar app and the File Provider extension.
+/// Locates the App Group shared by the app and the File Provider extension.
 ///
-/// The group identifier is declared in both targets' entitlements as
-/// `$(TeamIdentifierPrefix)saddle.shared`. Because the team prefix is only known at
-/// signing time, it is read back from the running process's own entitlements.
+/// The Mac entitlements name the group `$(TeamIdentifierPrefix)saddle.shared`.
+/// iOS requires a `group.` identifier, so the iPhone targets use
+/// `group.dev.fddl.saddle.shared`. Both end in `saddle.shared`, which is how a
+/// signed process finds its own group without hard-coding the team id.
+///
+/// The keychain access group is separate. On the Mac it is the same string as
+/// the App Group. On iOS it is the team-prefixed form
+/// (`TEAMID.group.dev.fddl.saddle.shared`), which the keychain entitlement
+/// expands to.
 nonisolated enum AppGroup {
+    /// iOS App Group registered for the iPhone app and its File Provider extension.
+    static let iOSApplicationGroup = "group.dev.fddl.saddle.shared"
+
+    /// True for the Mac group (`TEAMID.saddle.shared` or the unsigned fallback)
+    /// and for the iOS group, with or without the team prefix the keychain adds.
+    static func isSaddleGroup(_ group: String) -> Bool {
+        group.hasSuffix("saddle.shared")
+    }
+
     static let identifier: String = {
         if let task = SecTaskCreateFromSelf(nil),
            let value = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil),
            let groups = value as? [String],
-           let group = groups.first(where: { $0.hasSuffix("saddle.shared") }) {
+           let group = groups.first(where: isSaddleGroup) {
             return group
         }
         return "saddle.shared"
+    }()
+
+    /// Access group for secrets shared with the extension. Falls back to
+    /// `identifier` when this process has no keychain-sharing entitlement, which
+    /// is the Mac behavior for an unsigned build.
+    static let keychainAccessGroup: String = {
+        if let task = SecTaskCreateFromSelf(nil),
+           let value = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil),
+           let groups = value as? [String],
+           let group = groups.first(where: isSaddleGroup) {
+            return group
+        }
+        return identifier
     }()
 
     /// Root directory for all shared state. Falls back to the process's own Application

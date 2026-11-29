@@ -1,6 +1,8 @@
 import Foundation
 import Observation
+#if os(macOS)
 import ServiceManagement
+#endif
 
 /// Persisted user preferences and defaults for Saddle.
 @Observable
@@ -82,6 +84,7 @@ final class AppSettings {
         didSet { defaults.set(defaultUsername, forKey: Keys.defaultUsername) }
     }
 
+    #if os(macOS)
     private(set) var launchAtLoginStatus: SMAppService.Status = .notRegistered
 
     var isLaunchAtLoginEnabled: Bool {
@@ -92,6 +95,7 @@ final class AppSettings {
             setLaunchAtLogin(newValue)
         }
     }
+    #endif
 
     init(userDefaults: UserDefaults = .standard) {
         self.defaults = userDefaults
@@ -140,10 +144,13 @@ final class AppSettings {
 
         self.defaultUsername = userDefaults.string(forKey: Keys.defaultUsername) ?? NSUserName()
 
+        #if os(macOS)
         refreshLaunchAtLoginStatus()
+        #endif
         writeTuning()
     }
 
+    #if os(macOS)
     func refreshLaunchAtLoginStatus() {
         self.launchAtLoginStatus = SMAppService.mainApp.status
     }
@@ -162,6 +169,7 @@ final class AppSettings {
         }
         refreshLaunchAtLoginStatus()
     }
+    #endif
 
     func resetToDefaults() {
         openInFinderOnMount = true

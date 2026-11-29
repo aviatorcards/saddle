@@ -1,21 +1,26 @@
 import FileProvider
 import os
 
-/// Lists remote directories, and for the working set, reports remote changes.
+/// Lists remote directories, and reports remote changes.
 ///
 /// On macOS the system only asks the working set for changes, so it acts as the global
 /// change feed: each poll re-lists every directory Finder has enumerated and diffs it
 /// against the stored snapshot. The anchor stays put until that diff actually changes,
 /// so the system does not re-list on a tight loop between the app's refresh signals.
+///
+/// On iOS the Files app asks the open folder. That poll re-lists only that folder and
+/// uses the same anchor, so a pull to refresh sees remote edits.
 final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator {
     private let container: NSFileProviderItemIdentifier
     private let provider: FileProviderExtension
     private let tasksLock = NSLock()
     private var tasks: [Task<Void, Never>] = []
 
+    #if !os(iOS)
     /// Directory enumerators are not the change feed. A constant anchor keeps the system
     /// from calling `enumerateChanges` on them forever.
     private static let directoryAnchor = NSFileProviderSyncAnchor(Data("saddle-directory".utf8))
+    #endif
 
     init(container: NSFileProviderItemIdentifier, provider: FileProviderExtension) {
         self.container = container
@@ -72,6 +77,23 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator {
     }
 
     func enumerateChanges(for observer: NSFileProviderChangeObserver, from anchor: NSFileProviderSyncAnchor) {
+        #if os(iOS)
+        let provider = provider
+        let container = container
+        track(Task {
+            do {
+                let scope: NSFileProviderItemIdentifier? = container == .workingSet ? nil : container
+                let changes = try await provider.pollRemoteChanges(scope: scope)
+                if !changes.updated.isEmpty { observer.didUpdate(changes.updated) }
+                if !changes.deleted.isEmpty { observer.didDeleteItems(withIdentifiers: changes.deleted) }
+                observer.finishEnumeratingChanges(upTo: changes.anchor, moreComing: false)
+                await provider.acknowledgeDeletions(changes.reportedDeletionIDs)
+            } catch {
+                FileProviderExtension.log.error("change poll failed: \(error.localizedDescription, privacy: .public)")
+                observer.finishEnumeratingWithError(FileProviderExtension.fileProviderError(error))
+            }
+        })
+        #else
         guard container == .workingSet else {
             observer.finishEnumeratingChanges(upTo: Self.directoryAnchor, moreComing: false)
             return
@@ -90,9 +112,16 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator {
                 observer.finishEnumeratingWithError(FileProviderExtension.fileProviderError(error))
             }
         })
+        #endif
     }
 
     func currentSyncAnchor(completionHandler: @escaping (NSFileProviderSyncAnchor?) -> Void) {
+        #if os(iOS)
+        let provider = provider
+        track(Task {
+            completionHandler(await provider.currentAnchor())
+        })
+        #else
         guard container == .workingSet else {
             completionHandler(Self.directoryAnchor)
             return
@@ -101,6 +130,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator {
         track(Task {
             completionHandler(await provider.currentAnchor())
         })
+        #endif
     }
 
     private func track(_ task: Task<Void, Never>) {

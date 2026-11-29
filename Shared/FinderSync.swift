@@ -172,6 +172,18 @@ nonisolated struct PrefetchCandidate: Equatable, Sendable {
     var symlinkEscapesMount: Bool = false
 }
 
+/// Directories a remote-change poll should re-list.
+///
+/// `nil` is the working set: every directory that has been enumerated. A directory
+/// identifier re-lists only that directory. Finder asks the working set; the Files
+/// app on iPhone asks the folder that is open.
+nonisolated enum RemoteChangeScope {
+    static func includes(directoryIdentifier: String, scope: String?) -> Bool {
+        guard let scope else { return true }
+        return directoryIdentifier == scope
+    }
+}
+
 /// Picks the small files to download when a folder is opened.
 nonisolated enum PrefetchPlanner {
     struct Limits: Equatable, Sendable {
