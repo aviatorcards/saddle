@@ -248,18 +248,36 @@ actor SFTPSession {
                 throw SaddleError.authenticationFailed
             }
             // Local Network privacy blocks connections as EHOSTUNREACH ("No route to host").
-            let description = String(describing: error)
-            if description.contains("No route to host") || description.contains("errno: 65") {
+            if Self.isLocalNetworkDenial(error) {
                 #if os(iOS)
                 throw SaddleError.connectionFailed(
-                    "no route to \(settings.host). If it's on your local network, allow Local Network access for Saddle in Settings.")
+                    "no route to \(settings.host). iOS is blocking the local network, or the permission prompt is still up. Allow Saddle in Settings → Privacy & Security → Local Network, then connect again. Files uses that permission and cannot ask for it.")
                 #else
-                throw SaddleError.connectionFailed(
-                    "no route to \(settings.host). If it's on your local network, allow Saddle in System Settings › Privacy & Security › Local Network.")
+                let description = String(describing: error)
+                if description.contains("No route to host") || description.contains("errno: 65") {
+                    throw SaddleError.connectionFailed(
+                        "no route to \(settings.host). If it's on your local network, allow Saddle in System Settings › Privacy & Security › Local Network.")
+                }
                 #endif
             }
             throw SaddleError.connectionFailed(publicDescription(of: error))
         }
+    }
+
+    /// Local Network privacy denies the connect before the user answers the prompt,
+    /// and a File Provider extension cannot show that prompt itself.
+    static func isLocalNetworkDenial(_ error: Error) -> Bool {
+        if case SaddleError.connectionFailed(let detail) = error {
+            return detail.contains("no route to") || detail.localizedCaseInsensitiveContains("local network")
+        }
+        let ns = error as NSError
+        if ns.domain == NSPOSIXErrorDomain && (ns.code == Int(EHOSTUNREACH) || ns.code == Int(ENETDOWN)) {
+            return true
+        }
+        let description = String(describing: error)
+        return description.contains("No route to host")
+            || description.contains("errno: 65")
+            || description.localizedCaseInsensitiveContains("Local network prohibited")
     }
 
     /// Avoid writing passwords, passphrases, or key material into the activity log.
@@ -280,16 +298,28 @@ actor SFTPSession {
         switch profile.authMethod {
         case .password:
             guard let password = SecretStore.string(for: profile.id, kind: .password) else {
+                #if os(iOS)
+                throw SaddleError.missingCredentials(shared
+                    ? "no password saved for \(profile.displayName)"
+                    : "no password is available to the file provider for \(profile.displayName). \(SecretStore.diagnosticSummary)")
+                #else
                 throw SaddleError.missingCredentials(shared
                     ? "no password saved for \(profile.displayName)"
                     : "no password is available to the file provider for \(profile.displayName). Sign Saddle with a development team so the shared Keychain works.")
+                #endif
             }
             authentication = .passwordBased(username: username, password: password)
         case .privateKey:
             guard let keyText = SecretStore.string(for: profile.id, kind: .privateKey) else {
+                #if os(iOS)
+                throw SaddleError.missingCredentials(shared
+                    ? "no private key imported for \(profile.displayName)"
+                    : "no private key is available to the file provider for \(profile.displayName). \(SecretStore.diagnosticSummary)")
+                #else
                 throw SaddleError.missingCredentials(shared
                     ? "no private key imported for \(profile.displayName)"
                     : "no private key is available to the file provider for \(profile.displayName). Sign Saddle with a development team so the shared Keychain works.")
+                #endif
             }
             let passphrase = SecretStore.data(for: profile.id, kind: .passphrase)
             authentication = try Self.keyAuthentication(username: username, keyText: keyText, passphrase: passphrase)

@@ -497,3 +497,68 @@ final class KnownHostsStoreTests: XCTestCase {
         return try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
     }
 }
+
+final class SharedKeychainTests: XCTestCase {
+    func testAppGroupComesBeforeTheTeamPrefixedEntitlement() {
+        let appGroup = "group.dev.fddl.saddle.shared"
+        let prefixed = "642D33P2TL.\(appGroup)"
+        XCTAssertEqual(
+            SharedKeychain.candidates(appGroup: appGroup, provisionedKeychainGroups: [prefixed, "642D33P2TL.dev.fddl.saddle.ios"]),
+            [appGroup, prefixed])
+        XCTAssertEqual(
+            SharedKeychain.firstEntitled([appGroup, prefixed], isEntitled: { $0 == prefixed }),
+            prefixed)
+        XCTAssertEqual(
+            SharedKeychain.firstEntitled([appGroup, prefixed], isEntitled: { $0 == appGroup }),
+            appGroup)
+        XCTAssertNil(SharedKeychain.firstEntitled([appGroup], isEntitled: { _ in false }))
+    }
+
+    func testMobileProvisionPlistYieldsKeychainGroups() throws {
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+        <key>Entitlements</key><dict>
+        <key>keychain-access-groups</key>
+        <array><string>642D33P2TL.group.dev.fddl.saddle.shared</string></array>
+        </dict></dict></plist>
+        """
+        var blob = Data("junk-cms".utf8)
+        blob.append(Data(plist.utf8))
+        blob.append(Data("trailing".utf8))
+        XCTAssertEqual(
+            SharedKeychain.keychainAccessGroups(inMobileProvision: blob),
+            ["642D33P2TL.group.dev.fddl.saddle.shared"])
+        XCTAssertNil(SharedKeychain.embeddedPlist(inMobileProvision: Data("no plist".utf8)))
+    }
+}
+
+final class FilesLocationLinkTests: XCTestCase {
+    func testFileURLBecomesTheFilesScheme() throws {
+        let fileURL = try XCTUnwrap(URL(string: "file:///private/var/mobile/Library/LiveFiles/Venus/"))
+        let filesURL = try XCTUnwrap(FilesLocationLink.filesAppURL(forUserVisibleFileURL: fileURL))
+        XCTAssertEqual(filesURL.scheme, "shareddocuments")
+        XCTAssertEqual(filesURL.path, fileURL.path)
+        XCTAssertNil(FilesLocationLink.filesAppURL(forUserVisibleFileURL: URL(string: "https://example.com/file")!))
+    }
+}
+
+final class LocalNetworkDenialTests: XCTestCase {
+    func testPOSIXUnreachableAndWrappedMessageCount() {
+        XCTAssertTrue(SFTPSession.isLocalNetworkDenial(POSIXError(.EHOSTUNREACH)))
+        XCTAssertTrue(SFTPSession.isLocalNetworkDenial(SaddleError.connectionFailed("no route to 10.0.0.250. allow Local Network")))
+        XCTAssertFalse(SFTPSession.isLocalNetworkDenial(SaddleError.authenticationFailed))
+        XCTAssertFalse(SFTPSession.isLocalNetworkDenial(POSIXError(.ENOENT)))
+    }
+}
+
+final class ErrorDiagnosticsTests: XCTestCase {
+    func testLineKeepsTheMessageAndTheCode() {
+        let line = ErrorDiagnostics.line(POSIXError(.EHOSTUNREACH))
+        XCTAssertTrue(line.contains("[\(NSPOSIXErrorDomain) \(EHOSTUNREACH)]"))
+        let saddle = ErrorDiagnostics.line(SaddleError.connectionFailed("no route to 10.0.0.250"))
+        XCTAssertTrue(saddle.contains("Could not connect: no route to 10.0.0.250"))
+        XCTAssertTrue(saddle.contains("["))
+    }
+}

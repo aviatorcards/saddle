@@ -247,7 +247,17 @@ private struct AdvancedSettingsTab: View {
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                 }
-                Text("The File Provider extension reads connections, host keys, and transfer status from this group. Passwords and private keys stay in the shared Keychain.")
+                LabeledContent("Container") {
+                    Text(AppGroup.isSharedContainer ? "Shared with the extension" : "Private — the extension cannot see connections")
+                        .font(.caption)
+                        .foregroundStyle(AppGroup.isSharedContainer ? .secondary : .red)
+                }
+                LabeledContent("Keychain") {
+                    Text(SecretStore.diagnosticSummary)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(SecretStore.sharesWithExtension ? .secondary : .red)
+                }
+                Text("Passwords and keys are written to the Keychain group above. Recent Activity includes a line from the file provider each time Files opens a connection, with the same container and keychain result.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } header: {

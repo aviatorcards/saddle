@@ -34,6 +34,10 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         self.domain = domain
         let profile = ProfileStore.profile(for: domain.identifier)
         Self.log.notice("init domain \(domain.identifier.rawValue, privacy: .public): container \(AppGroup.containerURL.path, privacy: .public), profile found: \(profile != nil, privacy: .public), keychain shared: \(SecretStore.sharesWithExtension, privacy: .public)")
+        if let profileID = UUID(uuidString: domain.identifier.rawValue) {
+            let failed = profile == nil || !SecretStore.sharesWithExtension || !AppGroup.isSharedContainer
+            ActivityLog.append(Self.startupLine(profileFound: profile != nil), profileID: profileID, isError: failed)
+        }
         self.profile = profile
         session = profile.map(SFTPSession.init(profile:))
         state = profile.map { DomainState(profileID: $0.id) }
@@ -99,8 +103,18 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
             await status.set(.connected)
             return Context(session: session, state: state, status: status, profile: profile, root: root)
         } catch {
-            Self.log.error("connect failed: \(error.localizedDescription, privacy: .public)")
-            await status.set(.error, message: error.localizedDescription)
+            #if os(iOS)
+            if SFTPSession.isLocalNetworkDenial(error) {
+                try? await Task.sleep(for: .seconds(1))
+                if let root = try? await session.connect() {
+                    await status.set(.connected)
+                    return Context(session: session, state: state, status: status, profile: profile, root: root)
+                }
+            }
+            #endif
+            let line = ErrorDiagnostics.line(error)
+            Self.log.error("connect failed: \(line, privacy: .public)")
+            await status.set(.error, message: line)
             throw error
         }
     }
@@ -768,7 +782,13 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
     }
 
     func enumerator(for containerItemIdentifier: NSFileProviderItemIdentifier, request: NSFileProviderRequest) throws -> NSFileProviderEnumerator {
-        guard profile != nil else { throw NSFileProviderError(.notAuthenticated) }
+        guard profile != nil else {
+            let message = startupLine(profileFound: false)
+            if let profileID = UUID(uuidString: domain.identifier.rawValue) {
+                ActivityLog.append(message, profileID: profileID, isError: true)
+            }
+            throw NSFileProviderError(.notAuthenticated, userInfo: [NSLocalizedDescriptionKey: message])
+        }
         // SFTP has no trash. The system asks anyway, and logs this rejection as FP -1005.
         guard containerItemIdentifier != .trashContainer else { throw NSFileProviderError(.noSuchItem) }
         return FileProviderEnumerator(container: containerItemIdentifier, provider: self)
@@ -879,6 +899,11 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
 
     // MARK: - Errors
 
+    static func startupLine(profileFound: Bool) -> String {
+        let container = AppGroup.isSharedContainer ? "shared" : "private"
+        return "File provider started. Profile \(profileFound ? "found" : "missing"). Container \(container). Keychain \(SecretStore.diagnosticSummary)."
+    }
+
     /// Translates SFTP and connection errors into File Provider errors the system understands.
     static func fileProviderError(_ error: Error, writing: Bool = false) -> Error {
         let nsError = error as NSError
@@ -913,7 +938,12 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         }
 
         if let saddleError = error as? SaddleError {
-            let info = [NSLocalizedDescriptionKey: saddleError.localizedDescription]
+            #if os(iOS)
+            let description = ErrorDiagnostics.line(saddleError)
+            #else
+            let description = saddleError.localizedDescription
+            #endif
+            let info = [NSLocalizedDescriptionKey: description]
             switch saddleError {
             case .connectionFailed: return NSFileProviderError(.serverUnreachable, userInfo: info)
             case .notADirectory: return NSFileProviderError(.noSuchItem, userInfo: info)
@@ -924,9 +954,15 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                 return NSFileProviderError(.cannotSynchronize, userInfo: info)
             }
         }
+        #if os(iOS)
+        return NSFileProviderError(.serverUnreachable, userInfo: [
+            NSLocalizedDescriptionKey: ErrorDiagnostics.line(error),
+        ])
+        #else
         return NSFileProviderError(.serverUnreachable, userInfo: [
             NSLocalizedDescriptionKey: SFTPSession.publicDescription(of: error),
         ])
+        #endif
     }
 }
 

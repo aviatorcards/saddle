@@ -45,7 +45,9 @@ final class IOSAppModel {
             return localErrors[profile.id].map(ConnectionState.error) ?? .disconnected
         }
         if let message = localErrors[profile.id] { return .error(message) }
-        guard let status = statuses[profile.id] else { return .connected }
+        // A domain can be registered before the extension has connected. Green means
+        // the extension reported a live session, not merely that Files lists the location.
+        guard let status = statuses[profile.id] else { return .connecting }
         switch status.state {
         case .error: return .error(status.message ?? "Connection error")
         case .connecting: return .connecting
@@ -124,7 +126,12 @@ final class IOSAppModel {
             _ = try await verify(profile)
             try await NSFileProviderManager.add(domain(for: profile))
             mountedIDs.insert(profile.id)
-            ActivityLog.append("Mounted \(profile.displayName)", profileID: profile.id)
+            var waiting = DomainStatus()
+            waiting.state = .connecting
+            waiting.message = "Waiting for Files to connect…"
+            waiting.write(for: profile.id)
+            statuses[profile.id] = waiting
+            ActivityLog.append("Added \(profile.displayName) to Files", profileID: profile.id)
             if settings.notifyOnMount {
                 notify(title: "\(profile.displayName) mounted", body: "Connected to \(profile.host)")
             }
@@ -138,12 +145,7 @@ final class IOSAppModel {
 
     func disconnect(_ profile: ConnectionProfile) async {
         do {
-            if let preserved = try await NSFileProviderManager.remove(domain(for: profile), mode: .preserveDirtyUserData) {
-                showNotice(
-                    title: "Unsynced changes were preserved",
-                    message: "Files from \(profile.displayName) that hadn't finished uploading were kept.",
-                    openURL: preserved)
-            }
+            try await NSFileProviderManager.remove(domain(for: profile))
             mountedIDs.remove(profile.id)
             statuses[profile.id] = nil
             localErrors[profile.id] = nil
@@ -158,6 +160,19 @@ final class IOSAppModel {
 
     @discardableResult
     func verify(_ profile: ConnectionProfile) async throws -> String {
+        do {
+            return try await verifyOnce(profile)
+        } catch {
+            // The system denies the first local-network connect while the permission
+            // alert is on screen, and does not remember that denial. One retry lets
+            // Allow land before we give up. The extension cannot show the alert.
+            guard SFTPSession.isLocalNetworkDenial(error) else { throw error }
+            try? await Task.sleep(for: .seconds(2))
+            return try await verifyOnce(profile)
+        }
+    }
+
+    private func verifyOnce(_ profile: ConnectionProfile) async throws -> String {
         let session = SFTPSession(profile: profile)
         defer { Task { await session.close() } }
         do {
@@ -178,13 +193,24 @@ final class IOSAppModel {
     }
 
     func openInFiles(_ profile: ConnectionProfile) async {
-        guard let manager = NSFileProviderManager(for: domain(for: profile)) else { return }
-        do {
-            let url = try await manager.getUserVisibleURL(for: .rootContainer)
-            await open(url)
-        } catch {
-            fail(profile, error)
+        guard mountedIDs.contains(profile.id), let manager = NSFileProviderManager(for: domain(for: profile)) else {
+            showNotice(title: "Not in Files yet", message: "Connect \(profile.displayName) first. It appears under Browse → Locations.")
+            return
         }
+        if let visible = try? await manager.getUserVisibleURL(for: .rootContainer),
+           let filesURL = FilesLocationLink.filesAppURL(forUserVisibleFileURL: visible),
+           await open(filesURL) {
+            return
+        }
+        if let root = URL(string: "shareddocuments://"), await open(root) {
+            showNotice(
+                title: "Opened Files",
+                message: "\(profile.displayName) is under Browse → Locations. The folder itself could not be opened directly yet.")
+            return
+        }
+        showNotice(
+            title: "Couldn't open Files",
+            message: "Open the Files app and look under Browse → Locations for \(profile.displayName).")
     }
 
     func refresh(_ profile: ConnectionProfile) async {
@@ -212,7 +238,7 @@ final class IOSAppModel {
 
     func openNoticeURL() async {
         guard let url = notice?.openURL else { return }
-        await open(url)
+        _ = await open(url)
     }
 
     func respondToHostKey(trusted: Bool) {
@@ -249,18 +275,18 @@ final class IOSAppModel {
     private func fail(_ profile: ConnectionProfile, _ error: Error) {
         guard !(error is CancellationError) else { return }
         localErrors[profile.id] = error.localizedDescription
-        ActivityLog.append(error.localizedDescription, profileID: profile.id, isError: true)
+        ActivityLog.append(ErrorDiagnostics.line(error), profileID: profile.id, isError: true)
         if settings.notifyOnConnectionError {
             notify(title: "\(profile.displayName) failed", body: error.localizedDescription)
         }
     }
 
-    private func open(_ url: URL) async {
+    private func open(_ url: URL) async -> Bool {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            UIApplication.shared.open(url, options: [:]) { _ in
-                continuation.resume()
+        return await withCheckedContinuation { continuation in
+            UIApplication.shared.open(url, options: [:]) { success in
+                continuation.resume(returning: success)
             }
         }
     }

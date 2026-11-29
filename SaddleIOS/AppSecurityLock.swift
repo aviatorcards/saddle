@@ -168,7 +168,7 @@ private struct AppSecurityShieldView: View {
     }
 }
 
-private final class ShieldAnchorUIView: UIView {
+final class ShieldAnchorUIView: UIView {
     var onWindowChange: (() -> Void)?
 
     override func didMoveToWindow() {
