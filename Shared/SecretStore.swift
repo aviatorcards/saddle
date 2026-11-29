@@ -29,13 +29,17 @@ nonisolated enum SecretStore {
     /// False when this process isn't allowed to use the shared data-protection keychain.
     /// Secrets then stay in the login keychain, which the file provider extension cannot read.
     static let sharesWithExtension: Bool = {
-        let probe: [String: Any] = [
+        var probe: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: "entitlement-probe",
-            kSecAttrAccessGroup as String: AppGroup.identifier,
-            kSecUseDataProtectionKeychain as String: true,
+            kSecAttrAccessGroup as String: AppGroup.keychainAccessGroup,
         ]
+        // iOS keychain items are already data-protected. This key exists only on macOS;
+        // passing it on iOS makes SecItem fail.
+        #if os(macOS)
+        probe[kSecUseDataProtectionKeychain as String] = true
+        #endif
         return SecItemCopyMatching(probe as CFDictionary, nil) != errSecMissingEntitlement
     }()
 
@@ -46,8 +50,10 @@ nonisolated enum SecretStore {
             kSecAttrAccount as String: "\(profileID.uuidString).\(kind.rawValue)",
         ]
         if sharesWithExtension {
-            query[kSecAttrAccessGroup as String] = AppGroup.identifier
+            query[kSecAttrAccessGroup as String] = AppGroup.keychainAccessGroup
+            #if os(macOS)
             query[kSecUseDataProtectionKeychain as String] = true
+            #endif
         }
         return query
     }

@@ -239,17 +239,24 @@ actor SFTPSession {
                         fingerprint: KnownHosts.fingerprint(ofOpenSSHKey: observation.openSSHKey),
                         previousFingerprint: previous,
                         openSSHKey: observation.openSSHKey)
+                case .unavailable(let reason):
+                    throw SaddleError.knownHostsUnavailable(reason)
                 }
             }
             if error is SaddleError { throw error }
             if let clientError = error as? SSHClientError, case .allAuthenticationOptionsFailed = clientError {
                 throw SaddleError.authenticationFailed
             }
-            // macOS Local Network privacy blocks connections as EHOSTUNREACH ("No route to host").
+            // Local Network privacy blocks connections as EHOSTUNREACH ("No route to host").
             let description = String(describing: error)
             if description.contains("No route to host") || description.contains("errno: 65") {
+                #if os(iOS)
+                throw SaddleError.connectionFailed(
+                    "no route to \(settings.host). If it's on your local network, allow Local Network access for Saddle in Settings.")
+                #else
                 throw SaddleError.connectionFailed(
                     "no route to \(settings.host). If it's on your local network, allow Saddle in System Settings › Privacy & Security › Local Network.")
+                #endif
             }
             throw SaddleError.connectionFailed(publicDescription(of: error))
         }

@@ -290,9 +290,15 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         }
     }
 
-    /// Re-lists every directory that has been enumerated and reports what changed remotely.
-    func pollRemoteChanges() async throws -> RemoteChanges {
+    /// Re-lists enumerated directories and reports what changed remotely.
+    ///
+    /// `scope` nil is the working set: every directory Finder or Files has opened.
+    /// A directory identifier re-lists only that directory. Deletions found for one
+    /// folder stay pending until the working set reports them, so a folder refresh
+    /// does not swallow a delete the rest of the system still has to hear about.
+    func pollRemoteChanges(scope: NSFileProviderItemIdentifier? = nil) async throws -> RemoteChanges {
         let context = try await context()
+        let scopeID = scope?.rawValue
         var updated: [FileProviderItem] = []
         var deleted: [NSFileProviderItemIdentifier] = []
         var seenDeletes = Set<String>()
@@ -303,10 +309,13 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
             deleted.append(identifier)
         }
 
-        let pending = await context.state.pendingDeletionIDs()
-        var reportedDeletionIDs = pending
-        for raw in pending {
-            recordDelete(NSFileProviderItemIdentifier(raw))
+        var reportedDeletionIDs: [String] = []
+        if scopeID == nil {
+            let pending = await context.state.pendingDeletionIDs()
+            reportedDeletionIDs = pending
+            for raw in pending {
+                recordDelete(NSFileProviderItemIdentifier(raw))
+            }
         }
 
         struct DirectoryJob {
@@ -317,6 +326,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         }
         var jobs: [DirectoryJob] = []
         for directoryID in await context.state.snapshotDirectories {
+            guard RemoteChangeScope.includes(directoryIdentifier: directoryID.rawValue, scope: scopeID) else { continue }
             try Task.checkCancellation()
             guard let directory = await context.state.relativePath(for: directoryID),
                   let previous = await context.state.snapshot(of: directoryID) else {
@@ -342,7 +352,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                     if job.directoryID != .rootContainer {
                         let removed = await context.state.remove(job.directory)
                         await context.state.noteDeletions(removed)
-                        reportedDeletionIDs.append(contentsOf: removed)
+                        if scopeID == nil { reportedDeletionIDs.append(contentsOf: removed) }
                         for raw in removed { recordDelete(NSFileProviderItemIdentifier(raw)) }
                     }
                     continue
@@ -377,7 +387,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
                     }
                     let removed = await context.state.remove(path)
                     await context.state.noteDeletions(removed)
-                    reportedDeletionIDs.append(contentsOf: removed)
+                    if scopeID == nil { reportedDeletionIDs.append(contentsOf: removed) }
                     for raw in removed { recordDelete(NSFileProviderItemIdentifier(raw)) }
                 } else {
                     recordDelete(identifier)
@@ -841,7 +851,11 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         let ext = (name as NSString).pathExtension
         let stamp = Date().formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits)",
                                                timeZone: .current, calendar: .current))
+        #if os(iOS)
+        let host = Host.current().localizedName ?? "iPhone"
+        #else
         let host = Host.current().localizedName ?? "Mac"
+        #endif
         let conflictName = "\(base) (conflict from \(host) \(stamp))" + (ext.isEmpty ? "" : ".\(ext)")
 
         let conflictPath = try await claimUniquePath(in: Self.parent(of: path), preferredName: conflictName, context: context)
@@ -906,7 +920,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
             case .outsideMount: return NSFileProviderError(.cannotSynchronize, userInfo: info)
             case .missingCredentials, .authenticationFailed, .profileNotFound:
                 return NSFileProviderError(.notAuthenticated, userInfo: info)
-            case .unknownHostKey, .hostKeyChanged, .unsupportedKey:
+            case .unknownHostKey, .hostKeyChanged, .unsupportedKey, .knownHostsUnavailable:
                 return NSFileProviderError(.cannotSynchronize, userInfo: info)
             }
         }

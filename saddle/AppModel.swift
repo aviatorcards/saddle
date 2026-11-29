@@ -4,15 +4,6 @@ import Network
 import Observation
 import UserNotifications
 
-/// What the menu shows for a connection.
-enum ConnectionState: Equatable {
-    case disconnected
-    case connecting
-    case connected
-    case syncing
-    case error(String)
-}
-
 /// Owns saved connections and drives File Provider domains (one per mounted connection).
 @Observable
 final class AppModel {

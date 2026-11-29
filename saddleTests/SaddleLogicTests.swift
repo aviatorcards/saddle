@@ -406,3 +406,94 @@ final class ListingAndProfileTests: XCTestCase {
         XCTAssertEqual(again, profile)
     }
 }
+
+final class HostKeyConfirmationTests: XCTestCase {
+    func testMismatchRequiresTheHostIdentifier() {
+        XCTAssertFalse(HostKeyConfirmation.matches("", expectedHost: "db.internal"))
+        XCTAssertFalse(HostKeyConfirmation.matches("   ", expectedHost: "db.internal"))
+        XCTAssertFalse(HostKeyConfirmation.matches("db", expectedHost: "db.internal"))
+        XCTAssertFalse(HostKeyConfirmation.matches("db.internal", expectedHost: "[db.internal]:2222"))
+        XCTAssertTrue(HostKeyConfirmation.matches("db.internal", expectedHost: "db.internal"))
+        XCTAssertTrue(HostKeyConfirmation.matches("  DB.INTERNAL  ", expectedHost: "db.internal"))
+        XCTAssertTrue(HostKeyConfirmation.matches("[db.internal]:2222", expectedHost: "[db.internal]:2222"))
+        XCTAssertEqual(KnownHosts.key(host: "DB.Internal", port: 22), "db.internal")
+        XCTAssertEqual(KnownHosts.key(host: "DB.Internal", port: 2222), "[db.internal]:2222")
+    }
+}
+
+final class RemoteChangeScopeTests: XCTestCase {
+    func testWorkingSetIncludesEveryDirectoryAndAFolderIncludesOnlyItself() {
+        XCTAssertTrue(RemoteChangeScope.includes(directoryIdentifier: "NSFileProviderRootContainerItemIdentifier", scope: nil))
+        XCTAssertTrue(RemoteChangeScope.includes(directoryIdentifier: "abc", scope: nil))
+        XCTAssertTrue(RemoteChangeScope.includes(directoryIdentifier: "abc", scope: "abc"))
+        XCTAssertFalse(RemoteChangeScope.includes(directoryIdentifier: "abc", scope: "NSFileProviderRootContainerItemIdentifier"))
+        XCTAssertFalse(RemoteChangeScope.includes(directoryIdentifier: "other", scope: "abc"))
+    }
+}
+
+final class KnownHostsStoreTests: XCTestCase {
+    func testMissingOrEmptyPinsAreAFirstConnectionAndGarbageIsNot() {
+        guard case .ready(let missing) = KnownHosts.interpretStoredData(nil) else {
+            return XCTFail("A missing file is an empty pin list")
+        }
+        XCTAssertTrue(missing.isEmpty)
+        guard case .ready(let empty) = KnownHosts.interpretStoredData(Data()) else {
+            return XCTFail("An empty file is an empty pin list")
+        }
+        XCTAssertTrue(empty.isEmpty)
+
+        let valid = #"{"example.com":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"}"#.data(using: .utf8)!
+        guard case .ready(let stored) = KnownHosts.interpretStoredData(valid) else {
+            return XCTFail("Valid JSON should load")
+        }
+        XCTAssertEqual(stored["example.com"]?.hasPrefix("ssh-ed25519 "), true)
+
+        guard case .unavailable(let reason) = KnownHosts.interpretStoredData(Data("not json".utf8)) else {
+            return XCTFail("Corrupt pins must not look like a first connection")
+        }
+        XCTAssertFalse(reason.isEmpty)
+        XCTAssertEqual(reason, KnownHosts.unavailableMessage)
+    }
+
+    func testGroupIdentifierStillMatchesTheMacAndIOSForms() {
+        XCTAssertTrue(AppGroup.isSaddleGroup("642D33P2TL.saddle.shared"))
+        XCTAssertTrue(AppGroup.isSaddleGroup("saddle.shared"))
+        XCTAssertTrue(AppGroup.iOSApplicationGroup.hasPrefix("group."))
+        XCTAssertTrue(AppGroup.iOSApplicationGroup.hasSuffix("saddle.shared"))
+        XCTAssertTrue(AppGroup.isSaddleGroup(AppGroup.iOSApplicationGroup))
+        XCTAssertTrue(AppGroup.isSaddleGroup("642D33P2TL.\(AppGroup.iOSApplicationGroup)"))
+        XCTAssertFalse(AppGroup.isSaddleGroup("dev.fddl.saddle"))
+    }
+
+    func testEntitlementsKeepTheMacGroupAndUseTheIOSGroupForm() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let macApp = try plist(at: root.appending(path: "saddle/saddle.entitlements"))
+        let macExtension = try plist(at: root.appending(path: "SaddleFileProvider/SaddleFileProvider.entitlements"))
+        for file in [macApp, macExtension] {
+            XCTAssertEqual(file["com.apple.security.application-groups"] as? [String], ["$(TeamIdentifierPrefix)saddle.shared"])
+            XCTAssertEqual(file["keychain-access-groups"] as? [String], ["$(TeamIdentifierPrefix)saddle.shared"])
+        }
+
+        let iosApp = try plist(at: root.appending(path: "SaddleIOS/SaddleIOS.entitlements"))
+        let iosExtension = try plist(at: root.appending(path: "SaddleFileProviderIOS/SaddleFileProviderIOS.entitlements"))
+        for file in [iosApp, iosExtension] {
+            XCTAssertEqual(file["com.apple.security.application-groups"] as? [String], [AppGroup.iOSApplicationGroup])
+            XCTAssertEqual(
+                file["keychain-access-groups"] as? [String],
+                ["$(AppIdentifierPrefix)\(AppGroup.iOSApplicationGroup)"])
+        }
+
+        let info = try plist(at: root.appending(path: "SaddleFileProviderIOS/Info.plist"))
+        let extensionInfo = try XCTUnwrap(info["NSExtension"] as? [String: Any])
+        XCTAssertEqual(extensionInfo["NSExtensionFileProviderDocumentGroup"] as? String, AppGroup.iOSApplicationGroup)
+        XCTAssertEqual(extensionInfo["NSExtensionPointIdentifier"] as? String, "com.apple.fileprovider-nonui")
+    }
+
+    private func plist(at url: URL) throws -> [String: Any] {
+        let data = try Data(contentsOf: url)
+        return try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+    }
+}

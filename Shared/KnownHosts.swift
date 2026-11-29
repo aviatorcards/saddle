@@ -2,7 +2,6 @@ import Foundation
 import CryptoKit
 import NIOCore
 import NIOSSH
-import Synchronization
 
 /// Trust-on-first-use host key store, shared between the app and the extension.
 ///
@@ -15,18 +14,32 @@ nonisolated enum KnownHosts {
         case trusted
         case unknown
         case changed(previousFingerprint: String)
+        /// The pin file exists but could not be read. Not the same as a first connection.
+        case unavailable(String)
     }
+
+    /// Shown when a saved pin list cannot be decoded. Connections stay closed.
+    static let unavailableMessage = "Saved host keys could not be read. Saddle will not connect until they can, so a pinned key is not replaced."
 
     static func key(host: String, port: Int) -> String {
         port == 22 ? host.lowercased() : "[\(host.lowercased())]:\(port)"
     }
 
     static func verdict(host: String, port: Int, presentedKey: String) -> Verdict {
-        let stored = readStore()
-        guard let existing = stored[key(host: host, port: port)] else { return .unknown }
-        return normalized(existing) == normalized(presentedKey)
-            ? .trusted
-            : .changed(previousFingerprint: fingerprint(ofOpenSSHKey: existing))
+        switch loadStore() {
+        case .unavailable(let reason):
+            return .unavailable(reason)
+        case .ready(let stored):
+            guard let existing = stored[key(host: host, port: port)] else { return .unknown }
+            return normalized(existing) == normalized(presentedKey)
+                ? .trusted
+                : .changed(previousFingerprint: fingerprint(ofOpenSSHKey: existing))
+        }
+    }
+
+    static func unavailabilityReason() -> String? {
+        if case .unavailable(let reason) = loadStore() { return reason }
+        return nil
     }
 
     static func trust(host: String, port: Int, openSSHKey: String) throws {
@@ -94,18 +107,50 @@ nonisolated enum KnownHosts {
         }
     }
 
+    /// Missing and empty files are an empty pin list. Bytes that are not a JSON object
+    /// are a failure: treating them as "no pins" would let a bad read replace a trusted key.
+    enum StoreRead: Equatable {
+        case ready([String: String])
+        case unavailable(String)
+    }
+
+    static func interpretStoredData(_ data: Data?) -> StoreRead {
+        guard let data, !data.isEmpty else { return .ready([:]) }
+        do {
+            return .ready(try JSONDecoder().decode([String: String].self, from: data))
+        } catch {
+            return .unavailable(unavailableMessage)
+        }
+    }
+
     /// The app and the extension are different processes. The in-memory mutex is not enough.
     private static func readStore() -> [String: String] {
-        (try? FileLock.withLock(url: url) {
-            JSONFile.read([String: String].self, from: url) ?? [:]
-        }) ?? (JSONFile.read([String: String].self, from: url) ?? [:])
+        if case .ready(let stored) = loadStore() { return stored }
+        return [:]
+    }
+
+    private static func loadStore() -> StoreRead {
+        guard FileManager.default.fileExists(atPath: url.path) else { return .ready([:]) }
+        let locked = try? FileLock.withLock(url: url) { try Data(contentsOf: url) }
+        if let locked {
+            return interpretStoredData(locked)
+        }
+        if let data = try? Data(contentsOf: url) {
+            return interpretStoredData(data)
+        }
+        return .unavailable(unavailableMessage)
     }
 
     private static func mutateStore(_ body: (inout [String: String]) -> Void) throws {
         try FileLock.withLock(url: url) {
-            var stored = JSONFile.read([String: String].self, from: url) ?? [:]
-            body(&stored)
-            try JSONFile.write(stored, to: url)
+            let data = FileManager.default.fileExists(atPath: url.path) ? try Data(contentsOf: url) : nil
+            switch interpretStoredData(data) {
+            case .unavailable(let reason):
+                throw SaddleError.knownHostsUnavailable(reason)
+            case .ready(var stored):
+                body(&stored)
+                try JSONFile.write(stored, to: url)
+            }
         }
     }
 
@@ -125,7 +170,7 @@ nonisolated enum KnownHosts {
 
 /// Validates the server's host key against `KnownHosts` and remembers what it saw,
 /// so callers can surface a precise error when the handshake is rejected.
-nonisolated final class KnownHostValidator: NIOSSHClientServerAuthenticationDelegate, Sendable {
+nonisolated final class KnownHostValidator: NIOSSHClientServerAuthenticationDelegate, @unchecked Sendable {
     struct Observation: Sendable {
         let openSSHKey: String
         let verdict: KnownHosts.Verdict
@@ -133,19 +178,27 @@ nonisolated final class KnownHostValidator: NIOSSHClientServerAuthenticationDele
 
     let host: String
     let port: Int
-    private let observed = Mutex<Observation?>(nil)
+    /// `Mutex` is iOS 18. NSLock keeps the same handshake-thread vs. caller exclusion on iOS 17.
+    private let lock = NSLock()
+    private var storedObservation: Observation?
 
     init(host: String, port: Int) {
         self.host = host
         self.port = port
     }
 
-    var observation: Observation? { observed.withLock { $0 } }
+    var observation: Observation? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedObservation
+    }
 
     func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
         let presented = String(openSSHPublicKey: hostKey)
         let verdict = KnownHosts.verdict(host: host, port: port, presentedKey: presented)
-        observed.withLock { $0 = Observation(openSSHKey: presented, verdict: verdict) }
+        lock.lock()
+        storedObservation = Observation(openSSHKey: presented, verdict: verdict)
+        lock.unlock()
 
         switch verdict {
         case .trusted:
@@ -161,6 +214,8 @@ nonisolated final class KnownHostValidator: NIOSSHClientServerAuthenticationDele
                 fingerprint: KnownHosts.fingerprint(ofOpenSSHKey: presented),
                 previousFingerprint: previous,
                 openSSHKey: presented))
+        case .unavailable(let reason):
+            validationCompletePromise.fail(SaddleError.knownHostsUnavailable(reason))
         }
     }
 }
