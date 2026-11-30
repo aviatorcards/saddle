@@ -156,7 +156,7 @@ private struct AppSecurityShieldView: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .saddleGlassButton(prominent: true, fallback: .borderedProminent)
                     .tint(.teal)
                     .disabled(isAuthenticating)
                     .padding(.top, 4)

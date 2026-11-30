@@ -11,17 +11,22 @@ struct MenuContentView: View {
                 Text("Saddle")
                     .font(.headline)
                 Spacer()
-                HStack(spacing: 8) {
-                    Button("Refresh All", systemImage: "arrow.clockwise") {
-                        Task { await model.refreshAll() }
-                    }
-                    .help("Check all connected servers for changes")
+                // Refresh and Settings float above the connection list. They share
+                // one glass group; the rows below stay ordinary content.
+                SaddleGlassGroup(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button("Refresh All", systemImage: "arrow.clockwise") {
+                            Task { await model.refreshAll() }
+                        }
+                        .help("Check all connected servers for changes")
 
-                    Button("Settings…", systemImage: "gearshape", action: showSettings)
-                        .help("Settings… (⌘,)")
+                        Button("Settings…", systemImage: "gearshape", action: showSettings)
+                            .help("Settings… (⌘,)")
+                    }
+                    .labelStyle(.iconOnly)
+                    .saddleGlassControlSize(.small)
+                    .saddleGlassButton(prominent: false, fallback: .borderless)
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
             }
 
             if model.profiles.isEmpty {
@@ -29,6 +34,7 @@ struct MenuContentView: View {
                     Text("No connections yet")
                         .foregroundStyle(.secondary)
                     Button("Add Connection…", action: showConnections)
+                        .saddleGlassButton(prominent: true, fallback: .automatic)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)

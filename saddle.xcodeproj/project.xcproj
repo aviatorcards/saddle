@@ -30,6 +30,7 @@
           "target": "SaddleFileProvider",
           "exclusions": [
             "AppSettings.swift",
+            "LiquidGlass.swift",
             "SSHConfigImporter.swift",
           ],
         },
@@ -37,6 +38,7 @@
           "target": "SaddleFileProviderIOS",
           "exclusions": [
             "AppSettings.swift",
+            "LiquidGlass.swift",
             "SSHConfigImporter.swift",
           ],
         },

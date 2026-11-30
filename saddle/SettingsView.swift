@@ -1,6 +1,7 @@
 import AppKit
 import ServiceManagement
 import SwiftUI
+import SwiftUICore
 
 /// The main Settings window for Saddle.
 struct SettingsView: View {
@@ -197,107 +198,156 @@ private struct KnownHostsTab: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header / Search
-            HStack {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField("Filter by host or fingerprint…", text: $searchText)
-                    .textFieldStyle(.plain)
-                if !searchText.isEmpty {
-                    Button(action: { searchText = "" }) {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
+        knownHostsColumn
+            .onAppear(perform: loadEntries)
+            .confirmationDialog(
+                "Forget Host Key?",
+                isPresented: Binding(
+                    get: { entryToForget != nil },
+                    set: { if !$0 { entryToForget = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: entryToForget
+            ) { entry in
+                Button("Forget Key for \(entry.host):\(entry.port)", role: .destructive) {
+                    KnownHosts.forget(host: entry.host, port: entry.port)
+                    loadEntries()
+                    entryToForget = nil
                 }
-                Spacer()
-                Button(action: loadEntries) {
-                    Image(systemName: "arrow.clockwise")
+                Button("Cancel", role: .cancel) {
+                    entryToForget = nil
                 }
-                .help("Reload known hosts")
-                .buttonStyle(.borderless)
+            } message: { entry in
+                Text("If you connect to \(entry.host):\(entry.port) again, Saddle will ask you to verify and trust its host key anew.")
             }
-            .padding(10)
-            .background(Color(nsColor: .controlBackgroundColor))
-
-            Divider()
-
-            if entries.isEmpty {
-                ContentUnavailableView {
-                    Label("No Known Hosts", systemImage: "lock.shield")
-                } description: {
-                    Text("Trusted SSH host keys are saved here when you connect to an SFTP server.")
+            .confirmationDialog(
+                "Forget All Known Hosts?",
+                isPresented: $showingForgetAllAlert,
+                titleVisibility: .visible
+            ) {
+                Button("Forget All Keys", role: .destructive) {
+                    KnownHosts.forgetAll()
+                    loadEntries()
                 }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("All trusted SSH server keys will be removed. You will be prompted to verify host keys the next time you connect to any server.")
+            }
+    }
+
+    /// Search and Forget All sit over the scrolling list. Opaque bar fills would
+    /// cover the system's scroll edge effect, so those fills stay only as the
+    /// fallback. The host rows themselves are content and are not glass.
+    @ViewBuilder
+    private var knownHostsColumn: some View {
+        if #available(macOS 26.0, *) {
+            hostList
+                .safeAreaBar(edge: .top) { glassSearchBar }
+                .safeAreaBar(edge: .bottom) { hostFooter.padding(10) }
+        } else {
+            VStack(spacing: 0) {
+                legacySearchBar
+                Divider()
+                hostList
+                Divider()
+                hostFooter
+                    .padding(10)
+                    .background(Color(nsColor: .windowBackgroundColor))
+            }
+        }
+    }
+
+    private var legacySearchBar: some View {
+        HStack {
+            filterField
+            Spacer()
+            reloadButton.buttonStyle(.borderless)
+        }
+        .padding(10)
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    private var glassSearchBar: some View {
+        SaddleGlassGroup(spacing: 10) {
+            HStack(spacing: 10) {
+                filterField
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .saddleSearchGlass()
+                reloadButton
+                    .saddleGlassButton(prominent: false, fallback: .borderless)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+    }
+
+    private var filterField: some View {
+        HStack {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Filter by host or fingerprint…", text: $searchText)
+                .textFieldStyle(.plain)
+            if !searchText.isEmpty {
+                Button(action: { searchText = "" }) {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear filter")
+            }
+        }
+    }
+
+    private var reloadButton: some View {
+        Button(action: loadEntries) {
+            Image(systemName: "arrow.clockwise")
+        }
+        .help("Reload known hosts")
+        .accessibilityLabel("Reload known hosts")
+    }
+
+    @ViewBuilder
+    private var hostList: some View {
+        if entries.isEmpty {
+            ContentUnavailableView {
+                Label("No Known Hosts", systemImage: "lock.shield")
+            } description: {
+                Text("Trusted SSH host keys are saved here when you connect to an SFTP server.")
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if filteredEntries.isEmpty {
+            ContentUnavailableView.search(text: searchText)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if filteredEntries.isEmpty {
-                ContentUnavailableView.search(text: searchText)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(filteredEntries) { entry in
-                    KnownHostRow(
-                        entry: entry,
-                        isCopied: copiedFingerprint == entry.fingerprint,
-                        onCopy: { copyFingerprint(entry.fingerprint) },
-                        onForget: { entryToForget = entry }
-                    )
-                    .padding(.vertical, 2)
-                }
-                .listStyle(.inset)
+        } else {
+            List(filteredEntries) { entry in
+                KnownHostRow(
+                    entry: entry,
+                    isCopied: copiedFingerprint == entry.fingerprint,
+                    onCopy: { copyFingerprint(entry.fingerprint) },
+                    onForget: { entryToForget = entry }
+                )
+                .padding(.vertical, 2)
             }
-
-            Divider()
-
-            // Footer
-            HStack {
-                Text("\(entries.count) trusted host key\(entries.count == 1 ? "" : "s")")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Spacer()
-
-                Button("Forget All…", role: .destructive) {
-                    showingForgetAllAlert = true
-                }
-                .disabled(entries.isEmpty)
-                .controlSize(.small)
-            }
-            .padding(10)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .listStyle(.inset)
         }
-        .onAppear(perform: loadEntries)
-        .confirmationDialog(
-            "Forget Host Key?",
-            isPresented: Binding(
-                get: { entryToForget != nil },
-                set: { if !$0 { entryToForget = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: entryToForget
-        ) { entry in
-            Button("Forget Key for \(entry.host):\(entry.port)", role: .destructive) {
-                KnownHosts.forget(host: entry.host, port: entry.port)
-                loadEntries()
-                entryToForget = nil
+    }
+
+    private var hostFooter: some View {
+        HStack {
+            Text("\(entries.count) trusted host key\(entries.count == 1 ? "" : "s")")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Spacer()
+
+            Button("Forget All…", role: .destructive) {
+                showingForgetAllAlert = true
             }
-            Button("Cancel", role: .cancel) {
-                entryToForget = nil
-            }
-        } message: { entry in
-            Text("If you connect to \(entry.host):\(entry.port) again, Saddle will ask you to verify and trust its host key anew.")
-        }
-        .confirmationDialog(
-            "Forget All Known Hosts?",
-            isPresented: $showingForgetAllAlert,
-            titleVisibility: .visible
-        ) {
-            Button("Forget All Keys", role: .destructive) {
-                KnownHosts.forgetAll()
-                loadEntries()
-            }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("All trusted SSH server keys will be removed. You will be prompted to verify host keys the next time you connect to any server.")
+            .disabled(entries.isEmpty)
+            .controlSize(.small)
         }
     }
 
