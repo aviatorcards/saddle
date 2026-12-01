@@ -103,7 +103,7 @@ struct ProfileEditorView: View {
                     .disabled(!draft.isValid || isTesting)
                 Button(isMounted ? "Save" : "Save and Connect", action: saveAndConnect)
                     .keyboardShortcut("s")
-                    .buttonStyle(.borderedProminent)
+                    .saddleGlassButton(prominent: true, fallback: .borderedProminent)
                     .disabled(!draft.isValid)
             }
         }

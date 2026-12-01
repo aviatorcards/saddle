@@ -131,39 +131,43 @@ struct HostKeyVerificationSheet: View {
     @ViewBuilder
     private var actions: some View {
         if prompt.isMismatch {
-            VStack(spacing: 10) {
-                Button {
-                    onResolve(false)
-                } label: {
-                    Label("Reject & Disconnect", systemImage: "xmark.shield.fill")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                }
-                .buttonStyle(.borderedProminent)
+            SaddleGlassGroup(spacing: 10) {
+                VStack(spacing: 10) {
+                    Button {
+                        onResolve(false)
+                    } label: {
+                        Label("Reject & Disconnect", systemImage: "xmark.shield.fill")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
+                    }
+                    .saddleGlassButton(prominent: true, fallback: .borderedProminent)
 
-                Button(role: .destructive) {
-                    onResolve(true)
-                } label: {
-                    Text("Replace Trusted Key & Connect")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
+                    Button(role: .destructive) {
+                        onResolve(true)
+                    } label: {
+                        Text("Replace Trusted Key & Connect")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
+                    }
+                    .saddleGlassButton(prominent: false, fallback: .bordered)
+                    .disabled(!canReplace)
                 }
-                .buttonStyle(.bordered)
-                .disabled(!canReplace)
             }
         } else {
-            HStack(spacing: 12) {
-                Button("Reject", role: .cancel) {
-                    onResolve(false)
-                }
-                .frame(maxWidth: .infinity)
-                .buttonStyle(.bordered)
+            SaddleGlassGroup(spacing: 12) {
+                HStack(spacing: 12) {
+                    Button("Reject", role: .cancel) {
+                        onResolve(false)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .saddleGlassButton(prominent: false, fallback: .bordered)
 
-                Button("Trust & Connect") {
-                    onResolve(true)
+                    Button("Trust & Connect") {
+                        onResolve(true)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .saddleGlassButton(prominent: true, fallback: .borderedProminent)
                 }
-                .frame(maxWidth: .infinity)
-                .buttonStyle(.borderedProminent)
             }
         }
     }

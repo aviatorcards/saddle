@@ -23,28 +23,31 @@ struct ImportSSHKeySheet: View {
         NavigationStack {
             Form {
                 Section {
-                    HStack(spacing: 12) {
-                        Button {
-                            showFileImporter = true
-                        } label: {
-                            Label("Choose from Files", systemImage: "folder.badge.plus")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-
-                        Button {
-                            if let pasted = ClipboardHelper.paste(), !pasted.isEmpty {
-                                pemText = pasted
-                                selectedFileName = "Clipboard"
-                                errorMessage = nil
+                    SaddleGlassGroup(spacing: 12) {
+                        HStack(spacing: 12) {
+                            Button {
+                                showFileImporter = true
+                            } label: {
+                                Label("Choose from Files", systemImage: "folder.badge.plus")
+                                    .frame(maxWidth: .infinity)
                             }
-                        } label: {
-                            Label("Paste", systemImage: "doc.on.clipboard")
-                                .frame(maxWidth: .infinity)
+                            .saddleGlassButton(prominent: true, fallback: .borderedProminent)
+
+                            Button {
+                                if let pasted = ClipboardHelper.paste(), !pasted.isEmpty {
+                                    pemText = pasted
+                                    selectedFileName = "Clipboard"
+                                    errorMessage = nil
+                                }
+                            } label: {
+                                Label("Paste", systemImage: "doc.on.clipboard")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .saddleGlassButton(prominent: false, fallback: .bordered)
                         }
-                        .buttonStyle(.bordered)
                     }
                     .padding(.vertical, 2)
+                    .saddleClearListRowOnGlass()
 
                     if let selectedFileName {
                         LabeledContent("Source", value: selectedFileName)
@@ -58,7 +61,7 @@ struct ImportSSHKeySheet: View {
 
                 Section("Private Key") {
                     TextEditor(text: $pemText)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(.caption2, design: .monospaced))
                         .frame(minHeight: 130)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)

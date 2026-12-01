@@ -56,6 +56,7 @@ struct ConnectionsView: View {
                     Text("Add an SFTP server to mount it in Finder.")
                 } actions: {
                     Button("Add Connection", action: addProfile)
+                        .saddleGlassButton(prominent: true, fallback: .automatic)
                 }
             }
         }

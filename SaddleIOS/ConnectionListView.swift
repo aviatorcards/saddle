@@ -23,6 +23,7 @@ struct ConnectionListView: View {
                         Text("Add an SFTP server. It shows up as a location in the Files app.")
                     } actions: {
                         Button("Add Connection", action: addProfile)
+                            .saddleGlassButton(prominent: true, fallback: .automatic)
                     }
                 } else {
                     List {
