@@ -69,13 +69,15 @@ The iPhone app can import a private key from Files (including On My iPhone → S
 
 The location row in Files only means the domain was registered. A blue dot and "Waiting for Files to connect…" means the extension has not reported a session. After 20 seconds that row turns into an error instead of spinning.
 
-The extension writes `extension launched` before it touches the Keychain. `SecItem` on the file-provider startup thread can stall the process, and the previous diagnostics ran only after that call, so a hang there produced no activity line at all.
+The extension's Info.plist is used as-is (`GENERATE_INFOPLIST_FILE` is off for `SaddleFileProviderIOS`), so the built appex keeps `NSExtension` / `com.apple.fileprovider-nonui` / principal class `SaddleFileProviderIOS.FileProviderExtension`. Both targets' entitlements, for every configuration, are the files that list App Group `group.dev.fddl.saddle.shared` and keychain group `$(AppIdentifierPrefix)group.dev.fddl.saddle.shared`.
 
-1. Connect while Saddle is in the foreground. Allow Saddle under Settings → Privacy & Security → Local Network if iOS asks. The extension cannot show that prompt.
-2. On a Mac, plug in the iPhone, open Console.app, select the phone, and filter subsystem `dev.fddl.saddle.fileprovider`.
-3. Open Saddle in Files. Console should show `extension launched`, then `profile found` or `profile missing`, then `enumerator requested` and `enumerate items entered`. `context connect starting` without `context connect finished` means the stall is in the SSH connect (Keychain or the network). No `extension launched` line means the process never entered `init` (the extension was not embedded, or it died while loading).
-4. Saddle → Recent Activity should show the same lines when the App Group container is shared. Settings → Advanced says whether that container is shared and which Keychain group was accepted.
-5. Swipe the row to the right, or tap Disconnect, to remove the location. That works while the row is still waiting.
+The extension writes `extension launched` to the console subsystem `dev.fddl.saddle.fileprovider` before any Keychain call. If the App Group container is available it also appends that line to the shared activity log and to `extension-heartbeat.txt`. If the container is nil, it writes `extension-launch.log` in its own Application Support folder instead, which this app cannot read. After Connect, Saddle asks `fileproviderd` for the folder URL and a directory listing, and puts that `NSError` (domain, code, and underlying error) in Recent Activity. If the shared container still has no heartbeat when the 20 second wait ends, Recent Activity says so.
+
+1. Install this build. Connect Venus from the foreground. Allow Saddle under Settings → Privacy & Security → Local Network if asked.
+2. On a Mac, open Console.app, select the iPhone, and filter subsystem `dev.fddl.saddle.fileprovider`. Open the Saddle location in Files.
+3. Console should show `extension launched`. If it does not, the process never entered `init` (the appex did not load). If it shows `app group container nil`, the extension's signed entitlements do not include `group.dev.fddl.saddle.shared`.
+4. In Saddle, Recent Activity should include a `getUserVisibleURL` or `domain root` line. Copy that line if the folder still fails. A missing heartbeat line means the extension did not write into the container this app is reading.
+5. Settings → Advanced still shows whether this app's container is shared and which Keychain group it accepted.
 
 ## Settings & Preferences
 

@@ -134,6 +134,18 @@ final class IOSAppModel {
             statuses[profile.id] = waiting
             waitingSince[profile.id] = Date()
             ActivityLog.append("Added \(profile.displayName) to Files", profileID: profile.id)
+            let rawIdentifier = profile.domainIdentifier.rawValue
+            let displayName = profile.displayName
+            let profileID = profile.id
+            Task {
+                let report = await Task.detached {
+                    await DomainProbe.inspect(
+                        identifier: NSFileProviderDomainIdentifier(rawIdentifier),
+                        displayName: displayName)
+                }.value
+                ActivityLog.append(report, profileID: profileID, isError: !report.contains("domain root listed"))
+                activity = ActivityLog.recent(limit: 20)
+            }
             if settings.notifyOnMount {
                 notify(title: "\(profile.displayName) mounted", body: "Connected to \(profile.host)")
             }
@@ -208,6 +220,9 @@ final class IOSAppModel {
            let filesURL = FilesLocationLink.filesAppURL(forUserVisibleFileURL: visible),
            await open(filesURL) {
             return
+        } else {
+            ActivityLog.append("Show in Files could not open the folder URL", profileID: profile.id, isError: true)
+            activity = ActivityLog.recent(limit: 20)
         }
         if let root = URL(string: "shareddocuments://"), await open(root) {
             showNotice(
@@ -221,10 +236,24 @@ final class IOSAppModel {
     }
 
     func refresh(_ profile: ConnectionProfile) async {
-        guard mountedIDs.contains(profile.id), let manager = NSFileProviderManager(for: domain(for: profile)) else { return }
+        guard mountedIDs.contains(profile.id) else { return }
+        guard let manager = NSFileProviderManager(for: domain(for: profile)) else {
+            ActivityLog.append("NSFileProviderManager(for:) returned nil", profileID: profile.id, isError: true)
+            activity = ActivityLog.recent(limit: 20)
+            return
+        }
         lastRefresh[profile.id] = Date()
-        try? await manager.signalEnumerator(for: .workingSet)
-        try? await manager.signalEnumerator(for: .rootContainer)
+        do {
+            try await manager.signalEnumerator(for: .workingSet)
+        } catch {
+            ActivityLog.append("signalEnumerator working set failed \(DomainProbe.describe(error))", profileID: profile.id, isError: true)
+        }
+        do {
+            try await manager.signalEnumerator(for: .rootContainer)
+        } catch {
+            ActivityLog.append("signalEnumerator root failed \(DomainProbe.describe(error))", profileID: profile.id, isError: true)
+        }
+        activity = ActivityLog.recent(limit: 20)
     }
 
     func refreshAll() async {
@@ -282,7 +311,7 @@ final class IOSAppModel {
     private func fail(_ profile: ConnectionProfile, _ error: Error) {
         guard !(error is CancellationError) else { return }
         localErrors[profile.id] = error.localizedDescription
-        ActivityLog.append(ErrorDiagnostics.line(error), profileID: profile.id, isError: true)
+        ActivityLog.append(DomainProbe.describe(error), profileID: profile.id, isError: true)
         if settings.notifyOnConnectionError {
             notify(title: "\(profile.displayName) failed", body: error.localizedDescription)
         }
@@ -316,7 +345,10 @@ final class IOSAppModel {
                 waitingSince[profile.id] = nil
             } else if FileProviderWait.timedOut(since: waitingSince[profile.id], stillWaiting: true) {
                 waitingSince[profile.id] = nil
-                let message = "The file provider did not report within 20 seconds. On a Mac, open Console.app, select this iPhone, and filter subsystem \(ExtensionLaunchLog.subsystem). Look for \"extension launched\". Also allow Saddle in Settings → Privacy & Security → Local Network."
+                let heartbeat = ExtensionLaunchLog.sharedHeartbeatExists()
+                    ? "A heartbeat file is in the shared container."
+                    : "No extension heartbeat in the shared container (\(AppGroup.isSharedContainer ? "shared" : "private") \(AppGroup.containerURL.path))."
+                let message = "The file provider did not report within 20 seconds. \(heartbeat) On a Mac, open Console.app, select this iPhone, and filter subsystem \(ExtensionLaunchLog.subsystem). Look for \"extension launched\". Also allow Saddle in Settings → Privacy & Security → Local Network."
                 localErrors[profile.id] = message
                 ActivityLog.append(message, profileID: profile.id, isError: true)
             }

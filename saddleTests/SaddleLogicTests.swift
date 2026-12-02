@@ -490,6 +490,9 @@ final class KnownHostsStoreTests: XCTestCase {
         let extensionInfo = try XCTUnwrap(info["NSExtension"] as? [String: Any])
         XCTAssertEqual(extensionInfo["NSExtensionFileProviderDocumentGroup"] as? String, AppGroup.iOSApplicationGroup)
         XCTAssertEqual(extensionInfo["NSExtensionPointIdentifier"] as? String, "com.apple.fileprovider-nonui")
+        XCTAssertEqual(extensionInfo["NSExtensionPrincipalClass"] as? String, "SaddleFileProviderIOS.FileProviderExtension")
+        XCTAssertEqual(extensionInfo["NSExtensionFileProviderSupportsEnumeration"] as? Bool, true)
+        XCTAssertEqual(info["CFBundlePackageType"] as? String, "XPC!")
     }
 
     private func plist(at url: URL) throws -> [String: Any] {
@@ -570,5 +573,20 @@ final class ErrorDiagnosticsTests: XCTestCase {
         let saddle = ErrorDiagnostics.line(SaddleError.connectionFailed("no route to 10.0.0.250"))
         XCTAssertTrue(saddle.contains("Could not connect: no route to 10.0.0.250"))
         XCTAssertTrue(saddle.contains("["))
+    }
+}
+
+final class ErrorChainTests: XCTestCase {
+    func testUnderlyingErrorIsIncluded() {
+        let underlying = NSError(domain: NSPOSIXErrorDomain, code: Int(EHOSTUNREACH), userInfo: [
+            NSLocalizedDescriptionKey: "No route to host",
+        ])
+        let error = NSError(domain: "NSFileProviderErrorDomain", code: -1005, userInfo: [
+            NSLocalizedDescriptionKey: "unknown",
+            NSUnderlyingErrorKey: underlying,
+        ])
+        let text = DomainProbe.describe(error)
+        XCTAssertTrue(text.contains("NSFileProviderErrorDomain -1005"))
+        XCTAssertTrue(text.contains("\(NSPOSIXErrorDomain) \(EHOSTUNREACH)"))
     }
 }
