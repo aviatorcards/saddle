@@ -67,14 +67,15 @@ The iPhone app can import a private key from Files (including On My iPhone → S
 
 ### If Files says "Content Unavailable"
 
-The location row in Files only means the domain was registered. A green dot in Saddle means the extension reported a live SSH session. Until then the row stays on "Waiting for Files to connect…".
+The location row in Files only means the domain was registered. A blue dot and "Waiting for Files to connect…" means the extension has not reported a session. After 20 seconds that row turns into an error instead of spinning.
 
-1. In Saddle, open Settings → Advanced. Container should say "Shared with the extension". Keychain should start with `shared`. If the container is private, the App Group `group.dev.fddl.saddle.shared` is missing from the provisioning profile for the app or the extension.
-2. Connect while Saddle is in the foreground. The first attempt to a LAN address such as `10.0.0.250` is denied while iOS shows the Local Network prompt, and a File Provider extension cannot show that prompt. Allow Saddle under Settings → Privacy & Security → Local Network, then connect again.
-3. Open the location in Files, then return to Saddle → Recent Activity. A line beginning with "File provider started" records whether the extension saw the profile, the shared container, and the Keychain group. A failed connect also includes the error domain and code (`NSPOSIXErrorDomain 65` is the local-network denial).
-4. Pull to refresh in Files after allowing Local Network. The extension retries a local-network denial once, then reports the error on the connection row.
+The extension writes `extension launched` before it touches the Keychain. `SecItem` on the file-provider startup thread can stall the process, and the previous diagnostics ran only after that call, so a hang there produced no activity line at all.
 
-Show in Files opens the Files app on that folder via the `shareddocuments://` URL for the location `getUserVisibleURL` returns. Opening the `file://` URL does not switch to Files.
+1. Connect while Saddle is in the foreground. Allow Saddle under Settings → Privacy & Security → Local Network if iOS asks. The extension cannot show that prompt.
+2. On a Mac, plug in the iPhone, open Console.app, select the phone, and filter subsystem `dev.fddl.saddle.fileprovider`.
+3. Open Saddle in Files. Console should show `extension launched`, then `profile found` or `profile missing`, then `enumerator requested` and `enumerate items entered`. `context connect starting` without `context connect finished` means the stall is in the SSH connect (Keychain or the network). No `extension launched` line means the process never entered `init` (the extension was not embedded, or it died while loading).
+4. Saddle → Recent Activity should show the same lines when the App Group container is shared. Settings → Advanced says whether that container is shared and which Keychain group was accepted.
+5. Swipe the row to the right, or tap Disconnect, to remove the location. That works while the row is still waiting.
 
 ## Settings & Preferences
 

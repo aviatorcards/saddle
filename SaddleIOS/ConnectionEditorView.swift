@@ -13,6 +13,7 @@ struct ConnectionEditorView: View {
     @State private var testResult: TestResult?
     @State private var isTesting = false
     @State private var didSave = false
+    @State private var confirmDisconnect = false
     private let isNew: Bool
 
     private enum TestResult {
@@ -92,6 +93,20 @@ struct ConnectionEditorView: View {
                 Toggle("Show Hidden Files", isOn: $draft.showHiddenFiles)
             }
 
+            if isMounted {
+                Section {
+                    Button("Disconnect", role: .destructive) {
+                        if model.hasPendingUploads(draft) {
+                            confirmDisconnect = true
+                        } else {
+                            Task { await model.disconnect(draft) }
+                        }
+                    }
+                } footer: {
+                    Text("Removes this server from Files, including while it is still waiting to connect.")
+                }
+            }
+
             if let testResult {
                 Section {
                     switch testResult {
@@ -127,6 +142,18 @@ struct ConnectionEditorView: View {
             if isNew, !didSave {
                 model.discardUnsaved(draft)
             }
+        }
+        .confirmationDialog(
+            "Disconnect \(draft.displayName)?",
+            isPresented: $confirmDisconnect,
+            titleVisibility: .visible
+        ) {
+            Button("Disconnect", role: .destructive) {
+                Task { await model.disconnect(draft) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("An upload is still in progress. Disconnecting removes the location from Files.")
         }
     }
 

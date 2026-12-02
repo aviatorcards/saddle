@@ -29,6 +29,7 @@ final class IOSAppModel {
     private var localErrors: [UUID: String] = [:]
     @ObservationIgnored private var trustContinuation: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var lastRefresh: [UUID: Date] = [:]
+    @ObservationIgnored private var waitingSince: [UUID: Date] = [:]
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private let pathMonitor = NWPathMonitor()
     @ObservationIgnored private var networkWasDown = false
@@ -131,6 +132,7 @@ final class IOSAppModel {
             waiting.message = "Waiting for Files to connect…"
             waiting.write(for: profile.id)
             statuses[profile.id] = waiting
+            waitingSince[profile.id] = Date()
             ActivityLog.append("Added \(profile.displayName) to Files", profileID: profile.id)
             if settings.notifyOnMount {
                 notify(title: "\(profile.displayName) mounted", body: "Connected to \(profile.host)")
@@ -148,8 +150,9 @@ final class IOSAppModel {
             try await NSFileProviderManager.remove(domain(for: profile))
             mountedIDs.remove(profile.id)
             statuses[profile.id] = nil
+            waitingSince[profile.id] = nil
             localErrors[profile.id] = nil
-            ActivityLog.append("Ejected \(profile.displayName)", profileID: profile.id)
+            ActivityLog.append("Disconnected \(profile.displayName)", profileID: profile.id)
             if settings.notifyOnDisconnect {
                 notify(title: "\(profile.displayName) disconnected", body: "Removed from Files")
             }
@@ -190,6 +193,10 @@ final class IOSAppModel {
             try KnownHosts.trust(host: host, port: port, openSSHKey: key)
             return try await verify(profile)
         }
+    }
+
+    func hasPendingUploads(_ profile: ConnectionProfile) -> Bool {
+        statuses[profile.id]?.transfers.contains { $0.isUpload } == true
     }
 
     func openInFiles(_ profile: ConnectionProfile) async {
@@ -305,6 +312,14 @@ final class IOSAppModel {
             let previous = statuses[profile.id]
             let current = DomainStatus.read(for: profile.id)
             statuses[profile.id] = current
+            if current?.state == .connected || current?.state == .error {
+                waitingSince[profile.id] = nil
+            } else if FileProviderWait.timedOut(since: waitingSince[profile.id], stillWaiting: true) {
+                waitingSince[profile.id] = nil
+                let message = "The file provider did not report within 20 seconds. On a Mac, open Console.app, select this iPhone, and filter subsystem \(ExtensionLaunchLog.subsystem). Look for \"extension launched\". Also allow Saddle in Settings → Privacy & Security → Local Network."
+                localErrors[profile.id] = message
+                ActivityLog.append(message, profileID: profile.id, isError: true)
+            }
             if current?.state == .error, previous?.state != .error, let message = current?.message, settings.notifyOnConnectionError {
                 notify(title: "\(profile.displayName) is unavailable", body: message)
             }

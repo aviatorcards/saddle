@@ -12,6 +12,7 @@ struct ConnectionListView: View {
     @State private var editing: EditorRoute?
     @State private var isImportingConfig = false
     @State private var pendingDelete: ConnectionProfile?
+    @State private var pendingDisconnect: ConnectionProfile?
 
     var body: some View {
         NavigationStack {
@@ -29,8 +30,24 @@ struct ConnectionListView: View {
                     List {
                         Section("Connections") {
                             ForEach(model.profiles) { profile in
-                                ConnectionRow(profile: profile, onEdit: { editing = EditorRoute(profile: profile, isNew: false) })
-                                    .swipeActions {
+                                ConnectionRow(
+                                    profile: profile,
+                                    onEdit: { editing = EditorRoute(profile: profile, isNew: false) },
+                                    onDisconnect: { requestDisconnect(profile) })
+                                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                        if model.mountedIDs.contains(profile.id) {
+                                            Button("Disconnect", role: .destructive) { requestDisconnect(profile) }
+                                        }
+                                    }
+                                    .swipeActions(edge: .trailing) {
+                                        Button("Delete", role: .destructive) { pendingDelete = profile }
+                                    }
+                                    .contextMenu {
+                                        if model.mountedIDs.contains(profile.id) {
+                                            Button("Disconnect", role: .destructive) { requestDisconnect(profile) }
+                                            Button("Show in Files") { Task { await model.openInFiles(profile) } }
+                                            Divider()
+                                        }
                                         Button("Delete", role: .destructive) { pendingDelete = profile }
                                     }
                             }
@@ -106,6 +123,28 @@ struct ConnectionListView: View {
         } message: { _ in
             Text("This removes the server from Files and deletes its saved password or key from the Keychain.")
         }
+        .confirmationDialog(
+            "Disconnect \(pendingDisconnect?.displayName ?? "this server")?",
+            isPresented: Binding(get: { pendingDisconnect != nil }, set: { if !$0 { pendingDisconnect = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingDisconnect
+        ) { profile in
+            Button("Disconnect", role: .destructive) {
+                Task { await model.disconnect(profile) }
+                pendingDisconnect = nil
+            }
+            Button("Cancel", role: .cancel) { pendingDisconnect = nil }
+        } message: { _ in
+            Text("An upload is still in progress. Disconnecting removes the location from Files.")
+        }
+    }
+
+    private func requestDisconnect(_ profile: ConnectionProfile) {
+        if model.hasPendingUploads(profile) {
+            pendingDisconnect = profile
+        } else {
+            Task { await model.disconnect(profile) }
+        }
     }
 
     private func addProfile() {
@@ -150,6 +189,7 @@ private struct ConnectionRow: View {
     @Environment(IOSAppModel.self) private var model
     let profile: ConnectionProfile
     let onEdit: () -> Void
+    let onDisconnect: () -> Void
 
     var body: some View {
         let state = model.state(for: profile)
@@ -179,26 +219,42 @@ private struct ConnectionRow: View {
         let state = model.state(for: profile)
         switch state {
         case .connecting:
-            ProgressView()
+            HStack(spacing: 8) {
+                ProgressView()
+                Button("Disconnect", role: .destructive, action: onDisconnect)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
         case .disconnected:
             Button("Connect") { Task { await model.connect(profile) } }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
         case .error where model.needsHostKeyReview(profile):
-            Button("Review") { Task { await model.connect(profile) } }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+            HStack(spacing: 8) {
+                Button("Review") { Task { await model.connect(profile) } }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                if model.mountedIDs.contains(profile.id) {
+                    Button("Disconnect", role: .destructive, action: onDisconnect)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+            }
         case .error where !model.mountedIDs.contains(profile.id):
             Button("Retry") { Task { await model.connect(profile) } }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
         default:
-            Menu {
-                Button("Show in Files") { Task { await model.openInFiles(profile) } }
-                Button("Refresh") { Task { await model.refresh(profile) } }
-                Button("Disconnect") { Task { await model.disconnect(profile) } }
-            } label: {
-                Image(systemName: "ellipsis.circle")
+            HStack(spacing: 8) {
+                Button("Disconnect", role: .destructive, action: onDisconnect)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Menu {
+                    Button("Show in Files") { Task { await model.openInFiles(profile) } }
+                    Button("Refresh") { Task { await model.refresh(profile) } }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
             }
         }
     }

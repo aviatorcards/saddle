@@ -37,9 +37,11 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator {
     }
 
     func enumerateItems(for observer: NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) {
+        ExtensionLaunchLog.mark("enumerate items entered \(container.rawValue)")
         // Items enter the working set through directory enumeration, so it starts empty.
         guard container != .workingSet else {
             observer.finishEnumerating(upTo: nil)
+            ExtensionLaunchLog.mark("enumerate items finished working set")
             return
         }
 
@@ -65,18 +67,23 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator {
                 }
                 if let nextOffset {
                     observer.finishEnumerating(upTo: NSFileProviderPage(rawValue: DirectoryPage.token(forOffset: nextOffset)))
+                    ExtensionLaunchLog.mark("enumerate items page \(collected.count)")
                 } else {
                     observer.finishEnumerating(upTo: nil)
+                    ExtensionLaunchLog.mark("enumerate items finished \(collected.count)")
                     await provider.finishListing(in: container)
                 }
             } catch {
-                FileProviderExtension.log.error("enumerate \(container.rawValue, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                let line = ErrorDiagnostics.line(error)
+                ExtensionLaunchLog.mark("enumerate items failed \(line)", isError: true)
+                FileProviderExtension.log.error("enumerate \(container.rawValue, privacy: .public) failed: \(line, privacy: .public)")
                 observer.finishEnumeratingWithError(FileProviderExtension.fileProviderError(error))
             }
         })
     }
 
     func enumerateChanges(for observer: NSFileProviderChangeObserver, from anchor: NSFileProviderSyncAnchor) {
+        ExtensionLaunchLog.mark("enumerate changes entered \(container.rawValue)")
         #if os(iOS)
         let provider = provider
         let container = container
