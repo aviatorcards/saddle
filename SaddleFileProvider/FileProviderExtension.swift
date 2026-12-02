@@ -28,21 +28,30 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
     static let keepDownloadedAction = "dev.fddl.saddle.keepDownloaded"
     static let removeDownloadAction = "dev.fddl.saddle.removeDownload"
 
-    static let log = Logger(subsystem: "dev.fddl.saddle.SaddleFileProvider", category: "extension")
+    static let log = Logger(subsystem: ExtensionLaunchLog.subsystem, category: "extension")
 
     required init(domain: NSFileProviderDomain) {
+        let profileID = UUID(uuidString: domain.identifier.rawValue)
+        ExtensionLaunchLog.mark("extension launched", profileID: profileID)
         self.domain = domain
         let profile = ProfileStore.profile(for: domain.identifier)
-        Self.log.notice("init domain \(domain.identifier.rawValue, privacy: .public): container \(AppGroup.containerURL.path, privacy: .public), profile found: \(profile != nil, privacy: .public), keychain shared: \(SecretStore.sharesWithExtension, privacy: .public)")
-        if let profileID = UUID(uuidString: domain.identifier.rawValue) {
-            let failed = profile == nil || !SecretStore.sharesWithExtension || !AppGroup.isSharedContainer
-            ActivityLog.append(Self.startupLine(profileFound: profile != nil), profileID: profileID, isError: failed)
-        }
+        ExtensionLaunchLog.mark(
+            profile == nil ? "profile missing" : "profile found",
+            profileID: profileID ?? profile?.id,
+            isError: profile == nil)
         self.profile = profile
         session = profile.map(SFTPSession.init(profile:))
         state = profile.map { DomainState(profileID: $0.id) }
         status = profile.map { StatusReporter(profileID: $0.id) }
         super.init()
+        let notedID = profileID
+        DispatchQueue.global(qos: .utility).async {
+            let summary = SecretStore.diagnosticSummary
+            ExtensionLaunchLog.mark(
+                "keychain \(summary)",
+                profileID: notedID,
+                isError: !SecretStore.sharesWithExtension)
+        }
     }
 
     func invalidate() {
@@ -98,8 +107,10 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         let profile = ProfileStore.profile(for: domain.identifier) ?? self.profile
         guard let profile else { throw SaddleError.profileNotFound }
         await session.adopt(profile)
+        ExtensionLaunchLog.mark("context connect starting", profileID: profile.id)
         do {
             let root = try await session.connect()
+            ExtensionLaunchLog.mark("context connect finished", profileID: profile.id)
             await status.set(.connected)
             return Context(session: session, state: state, status: status, profile: profile, root: root)
         } catch {
@@ -113,6 +124,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
             }
             #endif
             let line = ErrorDiagnostics.line(error)
+            ExtensionLaunchLog.mark("context connect failed \(line)", profileID: profile.id, isError: true)
             Self.log.error("connect failed: \(line, privacy: .public)")
             await status.set(.error, message: line)
             throw error
@@ -782,11 +794,11 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
     }
 
     func enumerator(for containerItemIdentifier: NSFileProviderItemIdentifier, request: NSFileProviderRequest) throws -> NSFileProviderEnumerator {
+        let profileID = UUID(uuidString: domain.identifier.rawValue)
+        ExtensionLaunchLog.mark("enumerator requested \(containerItemIdentifier.rawValue)", profileID: profileID)
         guard profile != nil else {
-            let message = startupLine(profileFound: false)
-            if let profileID = UUID(uuidString: domain.identifier.rawValue) {
-                ActivityLog.append(message, profileID: profileID, isError: true)
-            }
+            let message = "Profile missing. Container \(AppGroup.isSharedContainer ? "shared" : "private")."
+            ExtensionLaunchLog.mark(message, profileID: profileID, isError: true)
             throw NSFileProviderError(.notAuthenticated, userInfo: [NSLocalizedDescriptionKey: message])
         }
         // SFTP has no trash. The system asks anyway, and logs this rejection as FP -1005.
@@ -898,11 +910,6 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
     }
 
     // MARK: - Errors
-
-    static func startupLine(profileFound: Bool) -> String {
-        let container = AppGroup.isSharedContainer ? "shared" : "private"
-        return "File provider started. Profile \(profileFound ? "found" : "missing"). Container \(container). Keychain \(SecretStore.diagnosticSummary)."
-    }
 
     /// Translates SFTP and connection errors into File Provider errors the system understands.
     static func fileProviderError(_ error: Error, writing: Bool = false) -> Error {

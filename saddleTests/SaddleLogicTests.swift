@@ -553,6 +553,16 @@ final class LocalNetworkDenialTests: XCTestCase {
     }
 }
 
+final class FileProviderWaitTests: XCTestCase {
+    func testTwentySecondsOfSilenceIsATimeout() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        XCTAssertFalse(FileProviderWait.timedOut(since: start, now: start.addingTimeInterval(19), stillWaiting: true))
+        XCTAssertTrue(FileProviderWait.timedOut(since: start, now: start.addingTimeInterval(20), stillWaiting: true))
+        XCTAssertFalse(FileProviderWait.timedOut(since: start, now: start.addingTimeInterval(60), stillWaiting: false))
+        XCTAssertFalse(FileProviderWait.timedOut(since: nil, now: start, stillWaiting: true))
+    }
+}
+
 final class ErrorDiagnosticsTests: XCTestCase {
     func testLineKeepsTheMessageAndTheCode() {
         let line = ErrorDiagnostics.line(POSIXError(.EHOSTUNREACH))
